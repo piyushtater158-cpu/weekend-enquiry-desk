@@ -39,6 +39,7 @@ def intake(state: GraphState) -> dict:
         result = llm.call_llm(
             _SYSTEM_PROMPT,
             f"Today's date is {today.isoformat()}. Guest message: {state['body']}",
+            run_id=state.get("run_id"), node="intake",
         )
     except llm.LLMTimeout:
         lead_id = repo.create_lead(

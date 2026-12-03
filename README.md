@@ -222,6 +222,8 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt  # or .venv\Sc
 psql "$DATABASE_URL" -f migrations/0001_schema.sql
 psql "$DATABASE_URL" -f migrations/0002_rls_lockdown.sql
 psql "$DATABASE_URL" -f migrations/0003_channel_deliveries.sql
+psql "$DATABASE_URL" -f migrations/0004_run_step_duration.sql
+psql "$DATABASE_URL" -f migrations/0005_model_calls.sql
 pytest                       # unit + non-live integration
 pytest -m live               # needs a real DATABASE_URL and GHL sandbox credentials
 uvicorn app.main:app --reload
@@ -280,6 +282,38 @@ draft via Twilio and records `channel_deliveries` (same audit shape as `crm_sync
 
 With `TWILIO_WHATSAPP_SEND` unset/false, Approve stays log-only (portfolio default). Operator pings
 remain Telegram — business-initiated WhatsApp outside the open window needs templates.
+
+## Three-model benchmark
+
+`scripts/benchmark_models.py` runs all 16 synthetic fixtures, 3 repeats each, through the real
+graph (`graph.invoke()` → real `interrupt()` → `Command(resume={"action": "approve"})`, exactly the
+production approval path) against 3 models: the two free OpenRouter models this project has
+actually used (`nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free` - the one
+this README previously only *described* as "100+ seconds of whitespace-token generation," now
+actually measured) plus one cheap paid model (`google/gemini-2.5-flash-lite`, live-checked at
+$0.10/$0.40 per million prompt/completion tokens - cheap enough that its full 48-run share of this
+sweep costs low-single-digit cents) so the cost column has a real, non-zero number to compare
+against the two $0.0000 free-tier figures.
+
+**Setup (one-time):**
+```bash
+docker compose --profile benchmark up -d benchmark-db
+for f in migrations/*.sql; do psql "postgresql://postgres:postgres@127.0.0.1:5433/benchmark" -f "$f"; done
+cp .env.benchmark.example .env.benchmark   # then: export $(cat .env.benchmark | xargs)  (or source it on Windows via your shell of choice)
+```
+
+**Run:**
+```bash
+.venv/Scripts/python.exe -m scripts.benchmark_models --run-label demo-1 --repeats 1   # smoke test, 2 free + 1 paid model x 16 fixtures
+.venv/Scripts/python.exe -m scripts.benchmark_models --run-label demo-1               # full sweep (48 runs/model)
+.venv/Scripts/python.exe -m scripts.benchmark_models --replay --from-run-label demo-1 --replay-model <model>  # [replay estimate] only, never merged into the headline numbers above
+```
+
+Isolated via a separate `BENCHMARK_DATABASE_URL` (never the real `DATABASE_URL` - the script refuses
+to run if they match), with `CRM_PROVIDER`/Telegram/Twilio forced off in its own process regardless
+of the ambient `.env`, so a sweep can never write a real CRM contact or send a real notification.
+A killed/restarted sweep resumes from `scripts/benchmark_results/<run-label>/progress.jsonl` without
+re-billing already-completed cells.
 
 ## Not built
 

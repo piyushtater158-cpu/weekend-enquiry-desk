@@ -40,6 +40,12 @@ def _instrumented(name, fn):
     explicitly in the design doc and the job posting) is actually populated -
     this did not exist until a live run against the real database exposed it.
     A failure recording the step never fails the run itself.
+
+    duration_ms is real wall-clock time around fn(state) - eng-review fix:
+    record_run_step previously wrote started_at/ended_at in the same INSERT,
+    so every step's duration was ~0ms by construction. GraphBubbleUp (the
+    interrupt() control-flow signal) deliberately records nothing at all,
+    duration included - that branch must stay untouched.
     """
     def wrapped(state: GraphState) -> dict:
         from langgraph.errors import GraphBubbleUp
@@ -48,6 +54,7 @@ def _instrumented(name, fn):
 
         run_id = state.get("run_id")
         input_snapshot = _jsonable({k: v for k, v in state.items() if not k.startswith("_")})
+        _t0 = time.monotonic()
         try:
             result = fn(state)
         except GraphBubbleUp:
@@ -57,17 +64,19 @@ def _instrumented(name, fn):
             raise
         except Exception as exc:  # noqa: BLE001 - record then re-raise, never swallow
             error = str(exc)
+            duration_ms = int((time.monotonic() - _t0) * 1000)
             if run_id:
                 try:
                     repo.record_run_step(run_id=run_id, node=name, input_json=input_snapshot,
-                                          output_json=None, error=error)
+                                          output_json=None, duration_ms=duration_ms, error=error)
                 except Exception:  # noqa: BLE001 - observability must not break the run
                     pass
             raise
+        duration_ms = int((time.monotonic() - _t0) * 1000)
         if run_id:
             try:
                 repo.record_run_step(run_id=run_id, node=name, input_json=input_snapshot,
-                                      output_json=_jsonable(result))
+                                      output_json=_jsonable(result), duration_ms=duration_ms)
             except Exception:  # noqa: BLE001
                 pass
         return result

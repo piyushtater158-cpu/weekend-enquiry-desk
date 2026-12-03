@@ -11,3 +11,23 @@ services:
     # Own default bridge network, not joined to any other stack's network - a
     # Compose service never shares a network with another project's containers
     # (e.g. this VM's existing n8n stack) unless explicitly told to.
+
+  # Isolated Postgres for scripts/benchmark_models.py - eng-review Decision D3:
+  # a separate DATABASE_URL, not a shared-DB flag, so the benchmark's 48-144
+  # synthetic runs never touch list_queue()/demand_signal_report()/the live
+  # command centre. `profiles` keeps this out of a plain `docker compose up`;
+  # it only starts with `--profile benchmark`.
+  benchmark-db:
+    image: postgres:16
+    container_name: weekend-enquiry-desk-benchmark-db
+    profiles: ["benchmark"]
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: benchmark
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - benchmark-db-data:/var/lib/postgresql/data
+
+volumes:
+  benchmark-db-data:
