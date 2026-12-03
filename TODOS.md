@@ -127,3 +127,28 @@ is reached - this only matters once someone already has the secret.
 
 **Depends on:** None - swap the exception message for a generic one, or move to a Pydantic request
 model (which would also give free type validation).
+
+## 9. A real LLM rate-limit (not just the FIXTURE_MODEL_TIMEOUT sentinel) is never caught
+
+**What:** `app/llm.py`'s `call_llm()` converts an `httpx.TimeoutException` to `LLMTimeout`, but a
+real HTTP 429 (rate limited) response is a *successful* HTTP response with a non-2xx status -
+`resp.raise_for_status()` raises `httpx.HTTPStatusError` (an `httpx.HTTPError` subclass), which
+`call_llm()` converts to `LLMError`, not `LLMTimeout`. `app/nodes/intake.py` and
+`app/nodes/content.py` each only catch `llm.LLMTimeout`. An `LLMError` therefore propagates
+uncaught through `_instrumented()` and out of `graph.invoke()` entirely.
+
+**Why:** In production, a run whose intake/content call gets rate-limited never reaches
+`reporting()`, so `agent_runs.status` stays `'running'` forever - the exact class of orphaned row
+`scripts/reconcile_runs.py` was built to find and mark errored, just via a different cause (a
+genuinely uncaught exception, not a process restart). Discovered while building the 2026-12-02
+three-model benchmark (`scripts/benchmark_models.py`), which hits this directly: a free-tier 429
+during a 144-run sweep raises `LLMError`, not `LLMTimeout` - the benchmark's own runner works around
+it with retries/backoff at the call-site level, but the underlying app-level gap is unfixed.
+
+**Pros:** Closes a real "silently stuck run" class, not just a benchmark inconvenience. **Cons:**
+Needs a decision on what `intake`/`content` should actually DO on a non-timeout `LLMError` (same
+"escalate" treatment as `LLMTimeout`? A distinct `run_status`?) - see TODO #1, which already covers
+the retry/backoff *policy* question; this item is specifically about the uncaught-exception gap.
+
+**Depends on / blocked by:** None - can be picked up independently of #1, though the two should
+probably land together once real traffic/benchmark data shows how often this actually fires.

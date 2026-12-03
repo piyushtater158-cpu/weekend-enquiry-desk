@@ -213,12 +213,12 @@ def is_duplicate_external_ref(*, external_ref: str) -> bool:
 
 
 def record_run_step(*, run_id: str, node: str, input_json: dict, output_json: dict | None,
-                     error: str | None = None) -> None:
+                     duration_ms: int | None = None, error: str | None = None) -> None:
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
-            "insert into run_steps (run_id, node, input_json, output_json, ended_at, error) "
-            "values (%s, %s, %s, %s, now(), %s)",
-            (run_id, node, _jsonb(input_json), _jsonb(output_json), error),
+            "insert into run_steps (run_id, node, input_json, output_json, ended_at, duration_ms, error) "
+            "values (%s, %s, %s, %s, now(), %s, %s)",
+            (run_id, node, _jsonb(input_json), _jsonb(output_json), duration_ms, error),
         )
 
 
@@ -240,6 +240,34 @@ def record_policy_violation(*, run_id: str, rule_id: str, severity: str, detail:
             "values (%s, %s, %s, %s, %s)",
             (run_id, rule_id, severity, detail, excerpt),
         )
+
+
+def record_model_call(*, run_id: str, node: str, model: str, prompt_tokens: int | None,
+                       completion_tokens: int | None, cost_usd: float | None, ms: int,
+                       request_messages: list[dict] | None = None,
+                       error: str | None = None) -> None:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "insert into model_calls (run_id, node, model, prompt_tokens, completion_tokens, "
+            "cost_usd, ms, request_messages, error) values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (run_id, node, model, prompt_tokens, completion_tokens, cost_usd, ms,
+             _jsonb(request_messages), error),
+        )
+
+
+def get_model_calls_for_run(run_id: str) -> list[dict]:
+    """Every model_calls row for one run, oldest first - used by
+    scripts/benchmark_models.py to sum a cell's real cost and, for the
+    prompt-replay mode, to fetch the exact request_messages actually sent.
+    """
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "select node, model, prompt_tokens, completion_tokens, cost_usd, ms, "
+            "request_messages, error from model_calls where run_id = %s order by id asc",
+            (run_id,),
+        )
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 # --- Read side: command centre queue, run timeline, reports ---

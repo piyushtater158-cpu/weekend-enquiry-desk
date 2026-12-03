@@ -64,7 +64,7 @@ def content(state: GraphState) -> dict:
     )
 
     try:
-        result = llm.call_llm(_SYSTEM_PROMPT, user_message)
+        result = llm.call_llm(_SYSTEM_PROMPT, user_message, run_id=run_id, node="content")
     except llm.LLMTimeout:
         return {
             "run_status": "error",
